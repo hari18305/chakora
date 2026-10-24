@@ -1,0 +1,29 @@
+# Trivandrum International (VOTV), runway 14/32.
+# Values copied from the OurAirports runways.csv (row id 236767),
+# retrieved 2026-10-25 from https://davidmegginson.github.io/ourairports-data/runways.csv
+# Units are as published: feet and degrees. Headings are true, not magnetic.
+# Coordinates are runway-end (pavement end) positions; the painted thresholds
+# are displaced inward by displaced_threshold_ft along the centreline.
+
+airport: VOTV
+runway: "14/32"
+length_ft: 11148
+width_ft: 150
+surface: ASP
+
+ends:
+  - ident: "14"
+    latitude_deg: 8.493149757385254
+    longitude_deg: 76.9094009399414
+    elevation_ft: 14
+    heading_deg_true: 136
+    displaced_threshold_ft: 1332
+  - ident: "32"
+    latitude_deg: 8.471090316772461
+    longitude_deg: 76.93090057373047
+    elevation_ft: 14
+    heading_deg_true: 316
+    displaced_threshold_ft: 522
+
+# Runway end the aircraft lands on (approaching from the far side of it).
+approach_end: "14"
