@@ -12,7 +12,8 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from chakora.pose.covariance import pose_covariance, project_corners
+from chakora.pose.aided import AttitudePrior, refine_with_attitude_prior
+from chakora.pose.covariance import pose_covariance, project_corners, rotation_from_vector
 from chakora.pose.guidance import ApproachGeometry, compute_guidance
 from chakora.pose.ippe import PoseError, solve_runway_pose
 
@@ -53,6 +54,7 @@ class PointResult:
     pred_lateral_m: float
     pred_along_m: float
     pred_vertical_m: float
+    attitude_sigma_deg: tuple[float, float, float] | None = None  # None: vision only
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -83,8 +85,13 @@ def run_point(
     n_trials: int,
     rng: np.random.Generator,
     lateral_offset_m: float = 0.0,
+    attitude_sigma_deg: tuple[float, float, float] | None = None,
 ) -> PointResult:
-    """Monte Carlo at one true pose and one noise level."""
+    """Monte Carlo at one true pose and one noise level.
+
+    With attitude_sigma_deg (roll, pitch, yaw), every trial also gets a noisy attitude
+    measurement with those one-sigma errors, used as a prior by the solver.
+    """
     geom = scene.approach
     pos, R_enu_body = true_pose(scene, dist_m, lateral_offset_m)
     clean_px = project_corners(pos, R_enu_body, scene.corners_enu, scene.K, scene.R_body_cam, scene.cam_offset_body)
@@ -94,12 +101,17 @@ def run_point(
     cam_pos_true = pos + R_enu_body @ scene.cam_offset_body
 
     noise = rng.normal(0.0, sigma_px, size=(n_trials, 4, 2))
+    if attitude_sigma_deg is not None:
+        attitude_noise = rng.normal(0.0, np.radians(attitude_sigma_deg), size=(n_trials, 3))  # body axes
     pos_err, loc_err, gs_err, att_err = [], [], [], []
     n_failed = n_wrong = 0
     for k in range(n_trials):
+        prior = None
+        if attitude_sigma_deg is not None:
+            prior = AttitudePrior(R_enu_body @ rotation_from_vector(attitude_noise[k]), attitude_sigma_deg)
         try:
-            result = solve_runway_pose(clean_px + noise[k], scene.corners_enu, scene.K,
-                                       scene.R_body_cam, scene.cam_offset_body)
+            result = solve_runway_pose(clean_px + noise[k], scene.corners_enu, scene.K, scene.R_body_cam,
+                                       scene.cam_offset_body, sigma_px=sigma_px, attitude_prior=prior)
         except PoseError:
             n_failed += 1
             continue
@@ -117,8 +129,14 @@ def run_point(
         return float(np.sqrt(np.mean(np.square(values)))) if len(values) else float("nan")
 
     pos_err = np.array(pos_err).reshape(-1, 3)
-    cov = pose_covariance(pos, R_enu_body, scene.corners_enu, scene.K, scene.R_body_cam,
-                          scene.cam_offset_body, sigma_px)[:3, :3]
+    if attitude_sigma_deg is None:
+        cov = pose_covariance(pos, R_enu_body, scene.corners_enu, scene.K, scene.R_body_cam,
+                              scene.cam_offset_body, sigma_px)
+    else:
+        cov = refine_with_attitude_prior(pos, R_enu_body, clean_px, scene.corners_enu, scene.K, scene.R_body_cam,
+                                         scene.cam_offset_body, AttitudePrior(R_enu_body, attitude_sigma_deg),
+                                         sigma_px)[2]
+    cov = cov[:3, :3]
 
     def predicted(direction: np.ndarray) -> float:
         return float(np.sqrt(direction @ cov @ direction))
@@ -139,6 +157,7 @@ def run_point(
         pred_lateral_m=predicted(geom.right_enu),
         pred_along_m=predicted(geom.axis_enu),
         pred_vertical_m=predicted(UP),
+        attitude_sigma_deg=None if attitude_sigma_deg is None else tuple(attitude_sigma_deg),
     )
 
 
@@ -149,6 +168,7 @@ def run_sweep(
     n_trials: int,
     seed: int,
     lateral_offset_m: float = 0.0,
+    attitude_sigma_deg: tuple[float, float, float] | None = None,
 ) -> list[PointResult]:
     """Every distance at every noise level. Each point gets its own seeded stream, so adding
     a distance or a noise level does not change the other points."""
@@ -156,5 +176,5 @@ def run_sweep(
     for i, dist in enumerate(distances_m):
         for j, sigma in enumerate(sigmas_px):
             rng = np.random.default_rng([seed, i, j])
-            results.append(run_point(scene, dist, sigma, n_trials, rng, lateral_offset_m))
+            results.append(run_point(scene, dist, sigma, n_trials, rng, lateral_offset_m, attitude_sigma_deg))
     return results

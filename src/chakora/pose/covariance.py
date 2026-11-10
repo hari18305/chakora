@@ -92,3 +92,23 @@ def pose_covariance(
     weights = np.repeat(1.0 / sigma**2, 2)  # one weight per pixel coordinate
     information = J.T @ (weights[:, None] * J)
     return np.linalg.inv(information)
+
+
+def position_covariance_known_attitude(
+    pos_enu: np.ndarray,
+    R_enu_body: np.ndarray,
+    corners_enu: np.ndarray,
+    K: np.ndarray,
+    R_body_cam: np.ndarray,
+    cam_offset_body: np.ndarray | None = None,
+    sigma_px: float | np.ndarray = 1.0,
+) -> np.ndarray:
+    """Position covariance (3, 3) if the attitude were known exactly.
+
+    This is the best any attitude reference could do, and is what a small-angle
+    error budget implicitly assumes.
+    """
+    J = pose_jacobian(pos_enu, R_enu_body, corners_enu, K, R_body_cam, cam_offset_body)[:, :3]
+    sigma = np.broadcast_to(np.asarray(sigma_px, dtype=np.float64), (4,))
+    weights = np.repeat(1.0 / sigma**2, 2)
+    return np.linalg.inv(J.T @ (weights[:, None] * J))

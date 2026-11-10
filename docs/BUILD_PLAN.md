@@ -38,7 +38,7 @@ The camera spec lives in `configs/camera.yaml`. Changing it later invalidates th
 
 ### Expected error budget (small-angle model, 1 px corner noise)
 
-These set expectations; the Phase 3 Monte Carlo replaces them.
+These set expectations; the Phase 3 Monte Carlo replaces them (`results/phase3a.md`). The lateral column assumes the attitude is known exactly. From four corners alone roll is poorly observed, and the measured lateral error is 2–6× larger; an attitude reference recovers about half of that, and the rest needs the filter.
 
 | Distance to threshold | Runway width in image | Range error | Lateral error |
 |---|---|---|---|

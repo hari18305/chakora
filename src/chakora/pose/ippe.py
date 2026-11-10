@@ -13,6 +13,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from chakora.pose.aided import AttitudePrior, refine_with_attitude_prior
+from chakora.pose.covariance import pose_covariance
 from chakora.types import PoseEstimate
 
 
@@ -139,6 +141,8 @@ def solve_runway_pose(
     cam_offset_body: np.ndarray | None = None,
     t: float = 0.0,
     refine: bool = True,
+    sigma_px: float | np.ndarray = 1.0,
+    attitude_prior: AttitudePrior | None = None,
 ) -> RunwayPose:
     """Aircraft pose from the four runway corners in one image.
 
@@ -149,6 +153,13 @@ def solve_runway_pose(
         R_body_cam, cam_offset_body: the camera mount.
         t: timestamp copied into the estimate.
         refine: polish the IPPE candidates by minimising reprojection error (recommended).
+        sigma_px: one-sigma corner noise, one value or one per corner; sets the scale of estimate.cov.
+        attitude_prior: attitude from the inertial sensors. When given, the pose is re-fitted to the
+            corners and the prior together, which removes most of the lateral and vertical error
+            that comes from the image observing roll and pitch poorly.
+
+    estimate.cov is the first-order covariance of the returned pose (position, then a world-frame
+    rotation vector).
 
     Raises PoseError when no candidate is plausible.
     """
@@ -162,7 +173,32 @@ def solve_runway_pose(
         runner_up = candidates[1].reproj_rms_px
         ambiguity = 1.0 if runner_up == 0.0 else min(1.0, best.reproj_rms_px / runner_up)
 
+    if attitude_prior is not None and ambiguity > 0.0:
+        # Two plausible candidates: start from the one whose attitude is nearer the prior.
+        def attitude_distance(c: CameraPose) -> float:
+            R_enu_body = aircraft_pose_from_camera(c.R_cam_world, c.t_cam_world, R_body_cam, cam_offset_body)[1]
+            return float(np.linalg.norm(R_enu_body - attitude_prior.R_enu_body))
+
+        best = min((c for c in candidates if c.plausible), key=attitude_distance)
+
     pos_enu, R_enu_body = aircraft_pose_from_camera(best.R_cam_world, best.t_cam_world, R_body_cam, cam_offset_body)
+    reproj_rms = best.reproj_rms_px
+    try:
+        if attitude_prior is not None:
+            pos_enu, R_enu_body, cov = refine_with_attitude_prior(
+                pos_enu, R_enu_body, corners_px, corners_enu, K, R_body_cam, cam_offset_body, attitude_prior, sigma_px
+            )
+            R_cam_world = (R_enu_body @ R_body_cam).T
+            offset = np.zeros(3) if cam_offset_body is None else np.asarray(cam_offset_body, dtype=np.float64)
+            t_cam_world = -R_cam_world @ (pos_enu + R_enu_body @ offset)
+            reproj_rms = reprojection_rms(np.asarray(corners_px, dtype=np.float64), np.asarray(corners_enu),
+                                          R_cam_world, t_cam_world, np.asarray(K, dtype=np.float64))
+        else:
+            cov = pose_covariance(pos_enu, R_enu_body, corners_enu, K, R_body_cam, cam_offset_body, sigma_px)
+    except (ValueError, np.linalg.LinAlgError) as e:
+        raise PoseError(f"pose covariance could not be computed: {e}") from e
+    if not np.isfinite(cov).all():
+        raise PoseError("pose covariance is not finite")
     estimate = PoseEstimate(t=t, pos_enu=pos_enu, R_enu_body=R_enu_body, method="ippe",
-                            reproj_rms_px=best.reproj_rms_px)
+                            reproj_rms_px=reproj_rms, cov=cov)
     return RunwayPose(estimate=estimate, camera=best, candidates=candidates, ambiguity_ratio=ambiguity)
