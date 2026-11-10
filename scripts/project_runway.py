@@ -1,8 +1,7 @@
 """Phase 0: project the runway into a virtual camera and draw it.
 
-Current state: loads the runway config and draws a quadrilateral from four
-given pixel points. Once geometry/ is implemented, replace PLACEHOLDER_CORNERS_PX
-with the projection steps sketched below.
+Places the aircraft before the landing threshold on a glide path, pointing along
+the runway, and draws the projected runway outline to outputs/runway.png.
 """
 
 from __future__ import annotations
@@ -13,56 +12,62 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from chakora.config import load_runway
+from chakora.config import load_camera, load_runway
+from chakora.geometry.camera import camera_pose_from_aircraft, intrinsics_from_fov, project_points
+from chakora.geometry.frames import rotation_body_to_enu, rotation_camera_to_body
+from chakora.geometry.runway import runway_axis_enu, runway_corners_enu
 from chakora.viz.draw import blank_image, draw_crosshair, draw_quad
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
-# Near-left, near-right, far-right, far-left. Stand-in values only.
-PLACEHOLDER_CORNERS_PX = np.array([
-    [560.0, 620.0],
-    [720.0, 620.0],
-    [655.0, 420.0],
-    [625.0, 420.0],
-])
-
-
-def parse_points(text: str) -> np.ndarray:
-    """Parse 'u1,v1 u2,v2 u3,v3 u4,v4' into a (4, 2) array."""
-    pts = [tuple(float(c) for c in p.split(",")) for p in text.split()]
-    arr = np.array(pts, dtype=np.float64)
-    if arr.shape != (4, 2):
-        raise argparse.ArgumentTypeError("need exactly four 'u,v' points")
-    return arr
+UP = np.array([0.0, 0.0, 1.0])
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--config", type=Path, default=REPO_ROOT / "configs" / "runway_votv.yaml")
-    ap.add_argument("--width", type=int, default=1280)
-    ap.add_argument("--height", type=int, default=720)
-    ap.add_argument("--points", type=parse_points, default=None,
-                    help="four pixel corners as 'u1,v1 u2,v2 u3,v3 u4,v4'")
+    ap.add_argument("--runway", type=Path, default=REPO_ROOT / "configs" / "runway_votv.yaml")
+    ap.add_argument("--camera", type=Path, default=REPO_ROOT / "configs" / "camera.yaml")
+    ap.add_argument("--dist", type=float, default=3000.0, help="distance before the threshold, metres")
+    ap.add_argument("--glide", type=float, default=3.0, help="glide path angle, degrees")
+    ap.add_argument("--left", type=float, default=0.0, help="offset left of the centreline, metres")
+    ap.add_argument("--above", type=float, default=0.0, help="offset above the glide path, metres")
+    ap.add_argument("--roll", type=float, default=0.0, help="degrees, positive right wing down")
+    ap.add_argument("--pitch", type=float, default=0.0, help="degrees, positive nose up")
+    ap.add_argument("--crab", type=float, default=0.0, help="heading minus runway heading, degrees")
     ap.add_argument("--out", type=Path, default=REPO_ROOT / "outputs" / "runway.png")
     args = ap.parse_args()
 
-    runway = load_runway(args.config)
+    runway = load_runway(args.runway)
+    cam = load_camera(args.camera)
+
+    corners_enu = runway_corners_enu(runway)
+    axis = runway_axis_enu(runway)
+    left = np.cross(UP, axis)
+    runway_heading = np.degrees(np.arctan2(axis[0], axis[1])) % 360.0
+
+    pos_enu = (
+        -args.dist * axis
+        + (args.dist * np.tan(np.radians(args.glide)) + args.above) * UP
+        + args.left * left
+    )
+    K = intrinsics_from_fov(cam.width_px, cam.height_px, cam.hfov_deg)
+    R_enu_body = rotation_body_to_enu(args.roll, args.pitch, runway_heading + args.crab)
+    R_body_cam = rotation_camera_to_body(cam.mount_pitch_deg, cam.mount_yaw_deg)
+    R_cam_world, t_cam_world = camera_pose_from_aircraft(pos_enu, R_enu_body, R_body_cam, cam.offset_body)
+    corners_px, in_front = project_points(corners_enu, R_cam_world, t_cam_world, K)
+
     land = runway.landing_end
-    print(f"{runway.airport} runway {runway.runway}: "
-          f"{runway.length_m:.0f} m x {runway.width_m:.0f} m, "
-          f"landing on {land.ident} (true heading {land.heading_deg_true:.0f} deg, "
-          f"threshold displaced {land.displaced_threshold_m:.0f} m)")
+    print(f"{runway.airport} runway {land.ident}: axis {runway_heading:.2f} deg true "
+          f"(published {land.heading_deg_true:.0f}), threshold displaced {land.displaced_threshold_m:.0f} m")
+    print(f"aircraft ENU [m]: {np.round(pos_enu, 1).tolist()}")
+    for name, px, ok in zip(("near-left", "near-right", "far-right", "far-left"), corners_px, in_front, strict=True):
+        print(f"  {name:<10} " + (f"({px[0]:8.2f}, {px[1]:8.2f})" if ok else "behind the camera"))
 
-    # TODO(hand-written), once geometry/ is implemented:
-    #   1. corners_enu = runway_corners_enu(runway)
-    #   2. K = intrinsics_from_fov(args.width, args.height, hfov_deg)
-    #   3. place the aircraft 3 km out on a 3 deg glide path, on the centreline
-    #   4. R, t = camera_pose_from_aircraft(...); corners_px, ok = project_points(...)
-    corners_px = args.points if args.points is not None else PLACEHOLDER_CORNERS_PX
-
-    img = blank_image(args.width, args.height)
+    img = blank_image(cam.width_px, cam.height_px)
     draw_crosshair(img)
-    draw_quad(img, corners_px)
+    if in_front.all():
+        draw_quad(img, corners_px)
+    else:
+        print("some corners are behind the camera; outline not drawn")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(args.out), img)

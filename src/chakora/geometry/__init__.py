@@ -1,1 +1,1 @@
-"""Frames, camera model and runway geometry. Hand-written core."""
+"""Frames, camera model and runway geometry."""

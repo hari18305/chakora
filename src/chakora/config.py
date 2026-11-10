@@ -1,10 +1,11 @@
-"""Load runway configuration from YAML."""
+"""Load runway and camera configuration from YAML."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 FT_TO_M = 0.3048
@@ -37,6 +38,7 @@ class RunwayConfig:
     surface: str
     ends: tuple[RunwayEnd, ...]
     approach_end: str
+    asphalt_margin_m: float = 0.0
 
     @property
     def length_m(self) -> float:
@@ -45,6 +47,11 @@ class RunwayConfig:
     @property
     def width_m(self) -> float:
         return self.width_ft * FT_TO_M
+
+    @property
+    def label_width_m(self) -> float:
+        """Width of the visible asphalt: the nominal width plus the rendered margin on both sides."""
+        return self.width_m + 2.0 * self.asphalt_margin_m
 
     def end(self, ident: str) -> RunwayEnd:
         for e in self.ends:
@@ -88,6 +95,47 @@ def load_runway(path: str | Path) -> RunwayConfig:
         surface=str(raw.get("surface", "")),
         ends=ends,
         approach_end=str(raw["approach_end"]),
+        asphalt_margin_m=float(raw.get("asphalt_margin_m", 0.0)),
     )
-    cfg.landing_end  # fail early if approach_end doesn't match an end
+    _ = cfg.landing_end  # fail early if approach_end doesn't match an end
+    return cfg
+
+
+@dataclass(frozen=True)
+class CameraConfig:
+    width_px: int
+    height_px: int
+    hfov_deg: float
+    mount_pitch_deg: float
+    mount_yaw_deg: float
+    mount_offset_body_m: tuple[float, float, float]
+
+    @property
+    def offset_body(self) -> np.ndarray:
+        """Camera position from the aircraft reference point, body axes, metres."""
+        return np.array(self.mount_offset_body_m, dtype=np.float64)
+
+
+def load_camera(path: str | Path) -> CameraConfig:
+    """Read a camera YAML file into a CameraConfig."""
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+
+    mount = raw.get("mount", {})
+    offset = tuple(float(v) for v in mount.get("offset_body_m", (0.0, 0.0, 0.0)))
+    if len(offset) != 3:
+        raise ValueError(f"mount.offset_body_m needs 3 values, got {len(offset)}")
+
+    cfg = CameraConfig(
+        width_px=int(raw["width_px"]),
+        height_px=int(raw["height_px"]),
+        hfov_deg=float(raw["hfov_deg"]),
+        mount_pitch_deg=float(mount.get("pitch_deg", 0.0)),
+        mount_yaw_deg=float(mount.get("yaw_deg", 0.0)),
+        mount_offset_body_m=offset,
+    )
+    if cfg.width_px <= 0 or cfg.height_px <= 0:
+        raise ValueError("image size must be positive")
+    if not 0.0 < cfg.hfov_deg < 180.0:
+        raise ValueError(f"hfov_deg must be in (0, 180), got {cfg.hfov_deg}")
     return cfg

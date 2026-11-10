@@ -1,0 +1,17 @@
+# Forward camera. Ideal pinhole: square pixels, no distortion, principal point
+# at the image centre.
+#
+# FROZEN 2026-11-11 at the end of Phase 0 (BUILD_PLAN section 2). Changing anything
+# here invalidates every dataset captured with it.
+
+width_px: 1920
+height_px: 1080
+hfov_deg: 50.0          # horizontal; fx = (width/2) / tan(hfov/2), about 2059 px
+
+mount:
+  # Checked in the Phase 0 spike. With the aircraft level on a 3 deg path the -3 deg
+  # tilt puts the threshold at the image centre. The capture places FlightGear's eye
+  # at the aircraft reference point (all view offsets zero), so the offset is zero.
+  pitch_deg: -3.0                 # positive up, relative to the body x axis
+  yaw_deg: 0.0                    # positive right
+  offset_body_m: [0.0, 0.0, 0.0]  # camera position from the aircraft reference: forward, right, down

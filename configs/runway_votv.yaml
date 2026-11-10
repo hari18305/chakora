@@ -1,26 +1,37 @@
 # Trivandrum International (VOTV), runway 14/32.
-# Values copied from the OurAirports runways.csv (row id 236767),
-# retrieved 2026-10-25 from https://davidmegginson.github.io/ourairports-data/runways.csv
-# Units are as published: feet and degrees. Headings are true, not magnetic.
+# End coordinates are from FlightGear's own apt.dat (fgdata 2024.1, row "100" under
+# VOTV), because labels must match what the renderer draws. OurAirports (runways.csv
+# row id 236767, retrieved 2026-10-25) agrees to about 4 m; it gave
+# 8.493149757, 76.909400940 and 8.471090317, 76.930900574.
+# length_ft is the distance between the apt.dat ends (3399.24 m); OurAirports publishes 11148 ft.
+# Width, displaced thresholds and headings are the same in both sources.
+# Units: feet and degrees. Headings are true, not magnetic.
+# elevation_ft is the published 14 ft; FlightGear's terrain puts the runway near 12 m MSL,
+# so anything that needs height reads the ground elevation from the sim.
 # Coordinates are runway-end (pavement end) positions; the painted thresholds
 # are displaced inward by displaced_threshold_ft along the centreline.
 
 airport: VOTV
 runway: "14/32"
-length_ft: 11148
+length_ft: 11152.4
 width_ft: 150
 surface: ASP
 
+# FlightGear draws asphalt this far outside the nominal width on each side (measured in the
+# Phase 0 spike from a look-down view: 2.5 px at 2.45 px/m). Labels follow the visible
+# asphalt-to-grass edge, because that is what a detector and edge refinement can see.
+asphalt_margin_m: 1.04
+
 ends:
   - ident: "14"
-    latitude_deg: 8.493149757385254
-    longitude_deg: 76.9094009399414
+    latitude_deg: 8.493147
+    longitude_deg: 76.909364
     elevation_ft: 14
     heading_deg_true: 136
     displaced_threshold_ft: 1332
   - ident: "32"
-    latitude_deg: 8.471090316772461
-    longitude_deg: 76.93090057373047
+    latitude_deg: 8.471094
+    longitude_deg: 76.930867
     elevation_ft: 14
     heading_deg_true: 316
     displaced_threshold_ft: 522
