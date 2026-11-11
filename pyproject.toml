@@ -15,6 +15,7 @@ dependencies = [
     "matplotlib",
     "pymap3d",
     "PyYAML",
+    "pyarrow",
 ]
 
 [project.optional-dependencies]

@@ -6,7 +6,7 @@ Chakora is a GPS-denied, vision-only landing system for fixed-wing aircraft. It 
 
 ## Status
 
-Phase 0 (geometry core and FlightGear spike) is done; Phase 3a (pose from synthetic corners) is in progress.
+Phase 0 (geometry core and FlightGear spike) and Phase 3a (pose from synthetic corners) are done; Phase 1 (data pipeline) is in progress.
 The plan is in `docs/BUILD_PLAN.md`.
 
 ## Layout

@@ -1,11 +1,15 @@
 """Client for FlightGear's property server (the "telnet" protocol).
 
-Start FlightGear with `--telnet=5401` (or `--props=5401`), then:
+Start FlightGear with `--props=socket,bi,100,,5401,tcp`, then:
 
     with FGProps() as fg:
         fg.freeze(True)
         fg.place_aircraft(lat_deg=8.51, lon_deg=76.89, alt_ft=1500, heading_deg=136)
         state = fg.read_state()
+
+The third field is how often FlightGear polls the socket, in Hz. The `--telnet=5401`
+shorthand polls at 5 Hz, which makes every round trip take about 0.4 s; at 100 Hz it
+takes about 0.04 s.
 
 The connection is switched to the server's "data" mode, where `get` answers
 with the bare value on one line and `set` answers nothing. Lines end in CRLF.
@@ -140,12 +144,31 @@ class FGProps:
         self._send(f"get {path}")
         return self._read_line()
 
-    def get_float(self, path: str) -> float:
-        text = self.get(path)
+    def get_many(self, paths: list[str]) -> list[str]:
+        """Read several properties in one round trip.
+
+        The server polls its socket only a few times a second (5 Hz for --telnet), and answers
+        everything waiting in one poll, so sending the requests together costs one poll, not one each.
+        """
+        for path in paths:
+            self._check_path(path)
+        if self._sock is None:
+            raise FGPropsError("not connected")
+        try:
+            self._sock.sendall("".join(f"get {p}\r\n" for p in paths).encode("utf-8"))
+        except OSError as e:
+            raise FGPropsError(f"send failed: {e}") from e
+        return [self._read_line() for _ in paths]
+
+    @staticmethod
+    def _to_float(path: str, text: str) -> float:
         try:
             return float(text)
         except ValueError as e:
             raise FGPropsError(f"{path} is not a number: {text!r}") from e
+
+    def get_float(self, path: str) -> float:
+        return self._to_float(path, self.get(path))
 
     def get_bool(self, path: str) -> bool:
         return self.get(path).strip().lower() in ("true", "1")
@@ -163,7 +186,10 @@ class FGProps:
     # --- aircraft helpers ---------------------------------------------------
 
     def read_state(self) -> AircraftState:
-        return AircraftState(**{name: self.get_float(path) for name, path in STATE_PROPS.items()})
+        values = self.get_many(list(STATE_PROPS.values()))
+        return AircraftState(**{
+            name: self._to_float(path, text) for (name, path), text in zip(STATE_PROPS.items(), values, strict=True)
+        })
 
     def freeze(self, frozen: bool = True) -> None:
         """Stop or resume the flight dynamics and the sim clock."""

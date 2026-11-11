@@ -159,3 +159,22 @@ def test_connection_refused_gives_a_helpful_error():
 def test_use_before_connect_fails_cleanly():
     with pytest.raises(FGPropsError, match="not connected"):
         FGProps().get("/position/altitude-ft")
+
+
+def test_get_many_answers_in_order_in_one_round_trip(server, fg):
+    for i in range(5):
+        fg.set(f"/batch/p{i}", i * 1.5)
+    fg.get("/x")  # sets get no reply, so do one round trip to know the server has processed them
+    before = len(server.lines)
+    assert fg.get_many([f"/batch/p{i}" for i in range(5)]) == ["0.0", "1.5", "3.0", "4.5", "6.0"]
+    assert server.lines[before:] == [f"get /batch/p{i}" for i in range(5)]
+    assert fg.get("/batch/p2") == "3.0"  # the stream is still in step afterwards
+
+
+def test_get_many_checks_every_path_before_sending(server, fg):
+    fg.get("/x")
+    before = len(server.lines)
+    with pytest.raises(ValueError):
+        fg.get_many(["/ok", "not/absolute"])
+    fg.get("/x")
+    assert server.lines[before:] == ["get /x"]

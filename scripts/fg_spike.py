@@ -3,7 +3,7 @@
 Start FlightGear first, with the flight model off so poses can be set directly
 (run from PowerShell or cmd; Git Bash rewrites the --prop:/... option into a path):
 
-    fgfs.exe --aircraft=c172p --fdm=null --airport=VOTV --runway=14 --telnet=5401
+    fgfs.exe --aircraft=c172p --fdm=null --airport=VOTV --runway=14 --props=socket,bi,100,,5401,tcp
              --geometry=1280x720 --fov=50 --timeofday=noon --enable-terrasync
              --disable-ai-traffic --disable-real-weather-fetch --disable-sound
              --prop:/sim/menubar/visibility=false
