@@ -7,7 +7,10 @@ and writes:
 
     <out>/images/<frame_id>.png
     <out>/labels.json    {"scale", "width", "height", "frames": [{frame_id, split, condition,
-                          dist_m, image, corners_px}, ...]}
+                          dist_m, visibility_m, runway_visible, image, corners_px}, ...]}
+
+runway_visible is False when the frame is farther from the runway than the visibility: the
+runway is labelled but hidden in fog or rain (see chakora.detection.export.runway_visible).
 
 Every frame gets its split from configs/splits.yaml via its approach. Images already exported
 are not written again, so the export can be re-run as the capture grows. Zip <out> to upload it.
@@ -25,7 +28,7 @@ import numpy as np
 
 from chakora.dataset.records import read_records
 from chakora.dataset.splits import load_batches, split_by_approach
-from chakora.detection.export import ExportedFrame, downscale_frame, padded_size
+from chakora.detection.export import ExportedFrame, downscale_frame, padded_size, runway_visible
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,11 +66,15 @@ def main() -> None:
         if size is None:
             h, w = cv2.imread(str(dest)).shape[:2]
             size = (w, h)
+        dist_m = float(np.hypot(rec.pos_enu[0], rec.pos_enu[1]))
+        vis = float(rec.visibility_m) if np.isfinite(rec.visibility_m) else None
         frames.append(ExportedFrame(
             frame_id=rec.frame_id,
             split=lookup[rec.approach_id],
             condition=rec.condition,
-            dist_m=float(np.hypot(rec.pos_enu[0], rec.pos_enu[1])),
+            dist_m=dist_m,
+            visibility_m=vis,
+            runway_visible=runway_visible(dist_m, vis),
             image=rel,
             corners_px=np.round(corners, 4).tolist(),
         ))
@@ -80,10 +87,14 @@ def main() -> None:
     (args.out / "labels.json").write_text(json.dumps(labels, indent=1), encoding="utf-8")
 
     counts: dict[str, int] = {}
+    hidden: dict[str, int] = {}
     for f in frames:
         counts[f.split] = counts.get(f.split, 0) + 1
+        if not f.runway_visible:
+            hidden[f.condition] = hidden.get(f.condition, 0) + 1
     print(f"{len(frames)} frames ({written} newly written, {skipped} skipped: a corner out of view), "
           f"{size[0]}x{size[1]}, by split: {counts}")
+    print(f"runway hidden by weather (beyond the visibility): {sum(hidden.values())} {hidden}")
 
 
 if __name__ == "__main__":

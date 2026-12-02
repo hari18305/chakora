@@ -41,15 +41,20 @@ class CornerDataset(Dataset):
     """
 
     def __init__(self, root: str | Path, split: str, augment_cfg: AugmentConfig | None = None,
-                 conditions: list[str] | None = None, max_dist_m: float | None = None, seed: int = 0):
+                 conditions: list[str] | None = None, max_dist_m: float | None = None, seed: int = 0,
+                 visible: bool | None = True):
+        """visible: True keeps frames where the runway can be seen (the default, for corner
+        training and scoring), False keeps only the hidden ones, None keeps both."""
         self.root = Path(root)
         labels = load_labels(self.root)
         self.width, self.height = labels["width"], labels["height"]
+        self.scale = float(labels.get("scale", 1.0))
         self.frames = [
             f for f in labels["frames"]
             if f["split"] == split
             and (conditions is None or f["condition"] in conditions)
             and (max_dist_m is None or f["dist_m"] <= max_dist_m)
+            and (visible is None or f.get("runway_visible", True) == visible)
         ]
         self.augment_cfg = augment_cfg
         self.seed = seed

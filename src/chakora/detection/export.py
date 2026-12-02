@@ -25,8 +25,23 @@ class ExportedFrame:
     split: str
     condition: str
     dist_m: float
+    visibility_m: float | None  # as the simulator reported it; None if unknown
+    runway_visible: bool  # see runway_visible()
     image: str  # path relative to the export directory
     corners_px: list[list[float]]  # (4, 2) in the exported image, near-left, near-right, far-right, far-left
+
+
+def runway_visible(dist_m: float, visibility_m: float | None, max_ratio: float = 1.0) -> bool:
+    """Whether the runway can be seen through the weather at all.
+
+    Labels come from geometry, so a frame in fog is labelled even when the runway is hidden.
+    Meteorological visibility is the distance at which contrast falls to about 5%, so beyond
+    it the runway is lost in the fog (checked by eye on the v1 fog frames). Those frames are
+    kept out of corner training and corner scoring, and used to measure false detections.
+    """
+    if visibility_m is None or not np.isfinite(visibility_m):
+        return True
+    return dist_m <= max_ratio * visibility_m
 
 
 def padded_size(width: int, height: int, multiple: int = STRIDE_MULTIPLE) -> tuple[int, int]:

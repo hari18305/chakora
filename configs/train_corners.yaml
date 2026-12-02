@@ -1,0 +1,27 @@
+# Phase 2 corner detector training (scripts/train_corners.py).
+# Values here are the defaults; command-line options override them.
+
+model:
+  pretrained: true      # ImageNet weights for the ResNet-18 backbone
+  width: 128            # decoder channels
+
+data:
+  max_dist_m: null      # train on every distance; scoring breaks results down by distance
+  conditions: null      # null = all of day, dusk, night, fog, rain
+
+train:
+  epochs: 30
+  batch_size: 8         # per step; with accum_steps 4 the effective batch is 32
+  accum_steps: 4
+  lr: 1.0e-3            # decoder and head
+  backbone_lr: 1.0e-4   # pretrained layers move ten times slower
+  weight_decay: 1.0e-4
+  warmup_epochs: 1
+  min_lr_frac: 0.01     # cosine decays to this fraction of the peak
+  grad_clip: 5.0
+  amp: true             # float16 autocast on CUDA; ignored on CPU
+  heatmap_weight: 1.0
+  sigma_cells: 1.0      # target heatmap width, in stride-4 cells
+  patience: 8           # early stopping: epochs without a better val median error
+  workers: 4
+  seed: 0

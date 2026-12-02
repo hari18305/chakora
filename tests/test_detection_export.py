@@ -35,3 +35,13 @@ def test_uneven_scale_is_rejected():
         downscale_frame(np.zeros((35, 64, 3), dtype=np.uint8), np.zeros((4, 2)), 0.5)
     with pytest.raises(ValueError):
         downscale_frame(np.zeros((36, 64, 3), dtype=np.uint8), np.zeros((4, 2)), 1.5)
+
+
+def test_runway_visible_against_the_visibility():
+    from chakora.detection.export import runway_visible
+
+    assert runway_visible(3000.0, 4000.0)
+    assert not runway_visible(5000.0, 4000.0)
+    assert runway_visible(5000.0, None)  # unknown visibility: assume clear
+    assert runway_visible(5000.0, float("nan"))
+    assert runway_visible(5000.0, 4000.0, max_ratio=1.5)
