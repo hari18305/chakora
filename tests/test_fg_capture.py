@@ -74,12 +74,36 @@ class FakeFG:
                              pitch_deg=p["pitch"], heading_deg=p["hdg"], t_sim=p["/sim/time/elapsed-sec"])
 
 
-def fake_grab(size=(CAM.height_px, CAM.width_px)):
+def fake_grab(size=(CAM.height_px, CAM.width_px), value=90):
     def grab(fg, dest):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"png")
-        return np.zeros((*size, 3), dtype=np.uint8)
+        return np.full((*size, 3), value, dtype=np.uint8)
     return grab
+
+
+def test_fg_screenshot_moves_the_file_and_dismisses_the_popup(tmp_path):
+    import cv2
+
+    from chakora.sim.fg_capture import fg_screenshot
+
+    fg = FakeFG()
+    shot_dir = tmp_path / "shots"
+    shot_dir.mkdir()
+
+    def run(command, **args):
+        fg.commands.append((command, args))
+        if command == "screen-capture":
+            path = shot_dir / "fgfs-20261112101500.png"
+            cv2.imwrite(str(path), np.full((4, 6, 3), 77, dtype=np.uint8))
+            fg.props["/sim/paths/screenshot-last"] = path.as_posix()
+
+    fg.run = run
+    fg.props["/sim/paths/screenshot-last"] = (shot_dir / "fgfs-20261112101500.png").as_posix()  # same second
+    img = fg_screenshot(fg, tmp_path / "images" / "frame.png")
+    assert img.shape == (4, 6, 3) and int(img[0, 0, 0]) == 77
+    assert (tmp_path / "images" / "frame.png").exists() and not list(shot_dir.iterdir())
+    assert fg.commands == [("screen-capture", {}), ("clear-message", {"id": "msg"})]
 
 
 def make_capture(tmp_path, **kwargs):
@@ -171,6 +195,15 @@ def test_wrong_frame_size_stops_the_capture(tmp_path):
     cap.close()
 
 
+def test_black_frame_stops_the_capture_and_leaves_nothing_behind(tmp_path):
+    cap = make_capture(tmp_path, grab=fake_grab(value=0))
+    with pytest.raises(CaptureError, match="completely black"):
+        cap.capture("day-0001-00000", "placed-day-0001", ON_PATH)
+    cap.close()
+    assert not list((tmp_path / "images").iterdir()) and not (tmp_path / "records").exists()
+    assert cap.saved == 0 and not cap.is_done("day-0001-00000")
+
+
 def test_capture_before_setup_is_an_error(tmp_path):
     cap = PlacedCapture(FakeFG(), RUNWAY, CAM, tmp_path, grab=fake_grab(), sleep=lambda s: None)
     with pytest.raises(CaptureError, match="setup"):
@@ -258,3 +291,113 @@ def test_write_queue_runs_jobs_and_reports_failures(tmp_path):
     q.submit((tmp_path / "missing_dir" / "a.txt").write_text, "x")
     with pytest.raises(CaptureError, match="background write"):
         q.close()
+
+
+def test_write_queue_is_bounded_and_can_use_several_workers(tmp_path):
+    import threading
+    import time
+
+    gate = threading.Event()
+    done = []
+    q = WriteQueue(maxsize=2, workers=2)
+    for i in range(4):  # two running, two waiting: the queue is now full
+        q.submit(lambda i=i: (gate.wait(), done.append(i)))
+
+    blocked = threading.Thread(target=q.submit, args=(done.append, 99), daemon=True)
+    blocked.start()
+    time.sleep(0.2)
+    assert blocked.is_alive()  # submit is waiting for room, not growing the queue
+    gate.set()
+    blocked.join(timeout=5)
+    assert not blocked.is_alive()
+    q.close()
+    assert sorted(done) == [0, 1, 2, 3, 99]
+
+
+# --- run_batch ---------------------------------------------------------------
+
+def test_run_batch_captures_a_prefix_and_resumes(tmp_path):
+    from chakora.sim.fg_capture import run_batch
+
+    cap = make_capture(tmp_path)
+    first = run_batch(cap, "day", 7, n=100, limit=12, log=lambda m: None)
+    assert first["requested"] == 12 and first["skipped"] == 0
+    assert first["saved"] + first["rejected"] == 12
+
+    again = run_batch(cap, "day", 7, n=100, limit=12, log=lambda m: None)
+    assert again == {"requested": 0, "saved": 0, "rejected": 0, "skipped": 12, "complete": True}
+
+    more = run_batch(cap, "day", 7, n=100, limit=20, log=lambda m: None)
+    assert more["requested"] == 8 and more["skipped"] == 12
+    cap.close()
+
+    records = read_records(tmp_path)
+    assert all(r.approach_id == "placed-day-0007" for r in records)
+    assert len(records) == first["saved"] + more["saved"]
+    # The prefix is the start of the full batch: frame 3 is pose 3 of sample_poses(100, 7).
+    by_id = {r.frame_id: r for r in records}
+    want = sample_poses(100, 7)[3]
+    got = by_id["day-0007-00003"]
+    assert np.hypot(got.pos_enu[0], got.pos_enu[1]) == pytest.approx(np.hypot(want.dist_m, want.lateral_m), abs=0.05)
+    assert got.roll == pytest.approx(want.roll_deg)
+
+
+def test_run_batch_stops_at_its_frame_budget_and_continues_later(tmp_path):
+    from chakora.sim.fg_capture import run_batch
+
+    cap = make_capture(tmp_path)
+    first = run_batch(cap, "day", 8, n=60, limit=30, log=lambda m: None, max_new=10)
+    assert first["requested"] == 10 and first["complete"] is False
+    second = run_batch(cap, "day", 8, n=60, limit=30, log=lambda m: None, max_new=10)
+    assert second["requested"] == 10 and second["skipped"] == 10 and second["complete"] is False
+    third = run_batch(cap, "day", 8, n=60, limit=30, log=lambda m: None, max_new=10)
+    assert third["requested"] == 10 and third["skipped"] == 20 and third["complete"] is True
+    cap.close()
+    assert len(read_records(tmp_path)) + len(cap.rejected) == 30
+
+
+def test_run_batch_changes_visibility_every_block_in_fog(tmp_path):
+    from chakora.sim.fg_capture import run_batch
+
+    cap = make_capture(tmp_path)
+    seen = []
+    original_set = cap.fg.set
+
+    def spy(path, value):
+        if path == "/environment/metar/data":
+            seen.append(value)
+        original_set(path, value)
+
+    cap.fg.set = spy
+    run_batch(cap, "fog", 9, n=40, limit=15, block=5, log=lambda m: None)
+    cap.close()
+    assert len(seen) == 3 and len(set(seen)) == 3
+    for metar in seen:
+        assert 1000 <= int(metar.split()[3]) <= 5000
+    assert {r.condition for r in read_records(tmp_path)} == {"fog"}
+    assert len({r.visibility_m for r in read_records(tmp_path)}) == 3
+
+
+def test_run_batch_sets_a_clear_condition_only_once(tmp_path):
+    from chakora.sim.fg_capture import run_batch
+
+    cap = make_capture(tmp_path)
+    seen = []
+    original_set = cap.fg.set
+    cap.fg.set = lambda path, value: (seen.append(path), original_set(path, value))[1]
+    run_batch(cap, "night", 11, n=40, limit=15, block=5, log=lambda m: None)
+    cap.close()
+    assert seen.count("/environment/metar/data") == 1
+
+
+def test_rejections_are_remembered_across_sessions(tmp_path):
+    cap = make_capture(tmp_path)
+    looking_away = PoseSample(2000.0, 0.0, 105.0, 0.0, 0.0, crab_deg=180.0)
+    assert cap.capture("day-0001-00007", "placed-day-0001", looking_away) is None
+    cap.close()
+    assert (tmp_path / "rejected.txt").read_text(encoding="utf-8").split() == ["day-0001-00007"]
+
+    resumed = make_capture(tmp_path)
+    assert resumed.is_done("day-0001-00007")
+    assert not resumed.is_done("day-0001-00008")
+    resumed.close()

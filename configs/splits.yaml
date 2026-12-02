@@ -1,0 +1,29 @@
+# Dataset v1: placed-pose capture batches (BUILD_PLAN Phase 1).
+#
+# Each batch is one pose-sampler seed in one condition and belongs wholly to one split, so
+# train, val and test never share poses from the same random stream. The test batches are
+# fixed here and are never trained on.
+#
+# Targets: day 8,000, dusk 4,000, night 8,000, fog 4,000, rain 2,000 (80 / 10 / 10).
+# Seeds: 1xx train, 2xx val, 3xx test; the last two digits number the condition.
+
+batches:
+  - {condition: day,   seed: 101, n: 6400, split: train}
+  - {condition: day,   seed: 201, n: 800,  split: val}
+  - {condition: day,   seed: 301, n: 800,  split: test}
+
+  - {condition: dusk,  seed: 102, n: 3200, split: train}
+  - {condition: dusk,  seed: 202, n: 400,  split: val}
+  - {condition: dusk,  seed: 302, n: 400,  split: test}
+
+  - {condition: night, seed: 103, n: 6400, split: train}
+  - {condition: night, seed: 203, n: 800,  split: val}
+  - {condition: night, seed: 303, n: 800,  split: test}
+
+  - {condition: fog,   seed: 104, n: 3200, split: train}
+  - {condition: fog,   seed: 204, n: 400,  split: val}
+  - {condition: fog,   seed: 304, n: 400,  split: test}
+
+  - {condition: rain,  seed: 105, n: 1600, split: train}
+  - {condition: rain,  seed: 205, n: 200,  split: val}
+  - {condition: rain,  seed: 305, n: 200,  split: test}

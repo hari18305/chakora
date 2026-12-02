@@ -1,6 +1,5 @@
 """Edge QA on synthetic images: a grey runway on green grass at a known offset from the label."""
 
-import cv2
 import numpy as np
 import pytest
 
@@ -11,11 +10,19 @@ GRASS, ASPHALT = (40, 140, 60), (70, 70, 70)  # BGR
 
 
 def render(corners_px):
-    """Antialiased grey quad on grass, rendered at 8x and averaged down."""
-    s = 8
-    big = np.full((H * s, W * s, 3), GRASS, dtype=np.uint8)
-    cv2.fillPoly(big, [np.round(np.asarray(corners_px) * s).astype(np.int32)], ASPHALT)
-    return big.reshape(H, s, W, s, 3).mean(axis=(1, 3)).astype(np.uint8)
+    """Antialiased grey convex quad on grass: exact inside test at 4x4 points per pixel, averaged down."""
+    s = 4
+    centres_x = (np.arange(W * s) + 0.5) / s
+    centres_y = (np.arange(H * s) + 0.5) / s
+    x, y = np.meshgrid(centres_x, centres_y)
+    corners = np.asarray(corners_px, dtype=np.float64)
+    sides = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True):
+        sides.append((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]))
+    inside = np.all(np.array(sides) >= 0, axis=0) | np.all(np.array(sides) <= 0, axis=0)
+    coverage = inside.reshape(H, s, W, s).mean(axis=(1, 3))[..., None]
+    img = coverage * np.array(ASPHALT) + (1.0 - coverage) * np.array(GRASS)
+    return img.astype(np.uint8)
 
 
 # near-left, near-right, far-right, far-left

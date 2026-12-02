@@ -16,6 +16,7 @@ dependencies = [
     "pymap3d",
     "PyYAML",
     "pyarrow",
+    "mss",
 ]
 
 [project.optional-dependencies]

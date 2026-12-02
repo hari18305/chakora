@@ -12,6 +12,8 @@ Things learned in the spike that this module depends on:
     Visibility then drifts to its new value over several seconds.
   - A windowed 1920x1080 request loses the title bar's height, so capture
     switches FlightGear to fullscreen and back.
+  - A minimized window gives all-black screenshots of the right size.
+  - Each screenshot raises a pop-up that would be in the next frame unless dismissed.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ import pymap3d
 from chakora.config import CameraConfig, RunwayConfig
 from chakora.dataset.labels import label_frame, render_mask
 from chakora.dataset.records import record_path, write_record
-from chakora.dataset.sampler import PoseSample, sample_to_pose
+from chakora.dataset.sampler import PoseSample, sample_poses, sample_to_pose
 from chakora.geometry.camera import intrinsics_from_fov
 from chakora.geometry.frames import geodetic_to_enu, rotation_body_to_enu, rotation_camera_to_body
 from chakora.geometry.runway import runway_axis_enu, runway_corners_enu
@@ -41,6 +43,7 @@ from chakora.pose.guidance import ApproachGeometry
 from chakora.types import FrameRecord
 
 FT = 0.3048
+BLANK_MAX = 8  # a frame whose brightest pixel is below this was not rendered at all
 
 
 @dataclass(frozen=True)
@@ -68,16 +71,20 @@ class CaptureError(RuntimeError):
 
 
 class WriteQueue:
-    """Runs file writes on a background thread so the capture step never waits on the disk.
+    """Runs file writes on background threads so the capture step does not wait on the disk.
 
-    Errors are kept and re-raised by close(), so a failed write cannot pass unnoticed.
+    The queue is bounded: when `maxsize` jobs are waiting, submit() blocks until one finishes.
+    Without that, frames arriving faster than they can be written pile up in memory without
+    limit (a 1920x1080 frame is 6 MB). Errors are kept and re-raised by close(), so a failed
+    write cannot pass unnoticed.
     """
 
-    def __init__(self) -> None:
-        self._queue: queue.Queue = queue.Queue()
+    def __init__(self, maxsize: int = 32, workers: int = 1) -> None:
+        self._queue: queue.Queue = queue.Queue(maxsize=maxsize)
         self._errors: list[BaseException] = []
-        self._thread = threading.Thread(target=self._drain, daemon=True)
-        self._thread.start()
+        self._threads = [threading.Thread(target=self._drain, daemon=True) for _ in range(workers)]
+        for thread in self._threads:
+            thread.start()
 
     def _drain(self) -> None:
         while True:
@@ -94,8 +101,10 @@ class WriteQueue:
         self._queue.put((fn, args))
 
     def close(self) -> None:
-        self._queue.put(None)
-        self._thread.join()
+        for _ in self._threads:
+            self._queue.put(None)
+        for thread in self._threads:
+            thread.join()
         if self._errors:
             raise CaptureError(f"{len(self._errors)} background write(s) failed; first: {self._errors[0]!r}")
 
@@ -184,7 +193,24 @@ def fg_screenshot(fg, dest: Path, timeout_s: float = 20.0) -> np.ndarray:
         time.sleep(0.1)
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(last, dest)
+    # FlightGear announces every screenshot with a pop-up that stays on screen for 3 s, which is
+    # long enough to appear in the next frame. Dismiss it now; the next settle draws it away.
+    fg.run("clear-message", id="msg")
     return img
+
+
+def setup_camera_view(fg, cam: CameraConfig) -> None:
+    """Hide the aircraft and put FlightGear's eye where the camera config says, with its mount angles."""
+    fg.set("/sim/rendering/draw-mask/aircraft", False)
+    fg.set("/sim/model/c172p/enable-fog-frost", False)  # stops on-screen cabin temperature warnings
+    # FlightGear view offsets are right, up, back; the config's are forward, right, down.
+    fg.set("/sim/current-view/x-offset-m", float(cam.mount_offset_body_m[1]))
+    fg.set("/sim/current-view/y-offset-m", float(-cam.mount_offset_body_m[2]))
+    fg.set("/sim/current-view/z-offset-m", float(-cam.mount_offset_body_m[0]))
+    fg.set("/sim/current-view/roll-offset-deg", 0.0)
+    fg.set("/sim/current-view/heading-offset-deg", -cam.mount_yaw_deg)  # FlightGear: positive looks left
+    fg.set("/sim/current-view/pitch-offset-deg", cam.mount_pitch_deg)
+    fg.set("/sim/current-view/field-of-view", cam.hfov_deg)
 
 
 class PlacedCapture:
@@ -229,7 +255,14 @@ class PlacedCapture:
         self.sun_elev_deg = float("nan")
         self.requested = 0
         self.saved = 0
-        self.rejected: list[str] = []
+        self.rejected: list[str] = []  # rejected in this session
+        # Rejections are kept on disk too, so a resumed capture does not retry them and the
+        # requested-versus-saved audit can be made from the dataset directory alone.
+        self._rejected_path = self.dataset_dir / "rejected.txt"
+        self._rejected_before: set[str] = set()
+        self._saved_now: set[str] = set()  # saved this session; their records may still be in the write queue
+        if self._rejected_path.exists():
+            self._rejected_before = set(self._rejected_path.read_text(encoding="utf-8").split())
         self._warp0: float | None = None
         self._t0 = 0.0
         self._writes = WriteQueue()
@@ -242,15 +275,7 @@ class PlacedCapture:
         (self.dataset_dir / "images").mkdir(parents=True, exist_ok=True)
         (self.dataset_dir / "masks").mkdir(parents=True, exist_ok=True)
         fg.set("/sim/paths/screenshot-dir", self.dataset_dir.resolve().as_posix())
-        fg.set("/sim/rendering/draw-mask/aircraft", False)
-        fg.set("/sim/model/c172p/enable-fog-frost", False)  # stops on-screen cabin temperature warnings
-        fg.set("/sim/current-view/x-offset-m", float(cam.mount_offset_body_m[1]))
-        fg.set("/sim/current-view/y-offset-m", float(-cam.mount_offset_body_m[2]))
-        fg.set("/sim/current-view/z-offset-m", float(-cam.mount_offset_body_m[0]))
-        fg.set("/sim/current-view/roll-offset-deg", 0.0)
-        fg.set("/sim/current-view/heading-offset-deg", -cam.mount_yaw_deg)  # FlightGear: positive looks left
-        fg.set("/sim/current-view/pitch-offset-deg", cam.mount_pitch_deg)
-        fg.set("/sim/current-view/field-of-view", cam.hfov_deg)
+        setup_camera_view(fg, cam)
 
         # The ENU origin height is the ground under the threshold in this scenery.
         self.thr_elev_m = self._ground_elevation(self.thr_lat, self.thr_lon)
@@ -317,7 +342,9 @@ class PlacedCapture:
                 raise CaptureError("scenery did not settle within 120 s")
 
     def is_done(self, frame_id: str) -> bool:
-        return record_path(self.dataset_dir, frame_id).exists()
+        """True when the frame was already captured, or already rejected for having no runway in view."""
+        return (frame_id in self._saved_now or record_path(self.dataset_dir, frame_id).exists()
+                or frame_id in self._rejected_before or frame_id in self.rejected)
 
     def capture(self, frame_id: str, approach_id: str, sample: PoseSample) -> FrameRecord | None:
         """Capture one frame. Returns None when the runway is not usefully in view (logged in rejected)."""
@@ -341,6 +368,13 @@ class PlacedCapture:
             raise CaptureError(
                 f"frame is {img.shape[1]}x{img.shape[0]}, camera config is {cam.width_px}x{cam.height_px}"
             )
+        if int(img.max()) < BLANK_MAX:
+            # Even a night frame has sky glow and lights. All-black means nothing was drawn.
+            (self.dataset_dir / image_rel).unlink(missing_ok=True)
+            raise CaptureError(
+                f"{frame_id} is completely black: FlightGear is not drawing. Its window is probably "
+                "minimized (fullscreen windows minimize when they lose focus). Restore it and re-run."
+            )
 
         # Label from the state FlightGear reports, not the one requested.
         pos_enu = geodetic_to_enu(state.lat_deg, state.lon_deg, state.alt_m,
@@ -350,6 +384,8 @@ class PlacedCapture:
                              cam.offset_body, cam.width_px, cam.height_px)
         if not labels.usable:
             self.rejected.append(frame_id)
+            with open(self._rejected_path, "a", encoding="utf-8") as f:
+                f.write(frame_id + "\n")
             (self.dataset_dir / image_rel).unlink(missing_ok=True)
             return None
 
@@ -366,6 +402,7 @@ class PlacedCapture:
         )
         self._writes.submit(self._write_outputs, record, labels.polygon_px)
         self.saved += 1
+        self._saved_now.add(frame_id)
         return record
 
     def _write_outputs(self, record: FrameRecord, polygon_px: np.ndarray) -> None:
@@ -377,3 +414,78 @@ class PlacedCapture:
     def close(self) -> None:
         """Finish pending writes; raises if any failed."""
         self._writes.close()
+
+
+def frame_id_for(condition: str, seed: int, index: int) -> str:
+    return f"{condition}-{seed:04d}-{index:05d}"
+
+
+def approach_id_for(condition: str, seed: int) -> str:
+    """Placed frames from one sampler seed form one 'approach': the unit that splits are made on."""
+    return f"placed-{condition}-{seed:04d}"
+
+
+def run_batch(
+    cap: PlacedCapture,
+    condition: str,
+    seed: int,
+    n: int,
+    limit: int | None = None,
+    block: int = 50,
+    log: Callable[[str], None] = print,
+    max_new: int | None = None,
+) -> dict:
+    """Capture one batch: the poses of sampler seed `seed`, in one condition.
+
+    Frames already captured or already rejected are skipped, so a batch can be stopped and re-run.
+    `limit` captures only the first `limit` poses of the batch; because the sample order is fixed by
+    (n, seed), a later run with a larger limit continues the same batch.
+
+    For fog and rain the visibility changes every `block` frames, drawn from the condition's range
+    with a seeded generator.
+
+    `max_new` stops the call after that many new frames have been attempted, leaving the rest of
+    the batch for a later call. FlightGear slows down after an hour or so of capture, so long
+    datasets are captured in chunks with a restart in between.
+
+    Returns counts for this call: requested, saved, rejected, skipped, and complete (False when
+    max_new stopped it early).
+    """
+    spec = CONDITIONS[condition]
+    samples = sample_poses(n, seed)
+    count = n if limit is None else min(limit, n)
+    approach_id = approach_id_for(condition, seed)
+    vis_rng = np.random.default_rng([seed, 99])
+    before = (cap.requested, cap.saved, len(cap.rejected))
+    skipped = 0
+    condition_set = False
+    complete = True
+    t0 = time.time()
+
+    for i in range(count):
+        if i % block == 0:
+            vis = float(vis_rng.uniform(*spec.visibility_m))  # drawn every block so resuming keeps the sequence
+            if not all(cap.is_done(frame_id_for(condition, seed, j)) for j in range(i, min(i + block, count))):
+                if not condition_set:
+                    cap.set_condition(condition, vis)
+                    condition_set = True
+                elif spec.visibility_m[0] != spec.visibility_m[1]:
+                    cap.set_visibility(vis)
+                log(f"[{condition} seed {seed}] {i}/{count}: sun {cap.sun_elev_deg:.1f} deg, "
+                    f"visibility {cap.visibility_m:.0f} m, {time.time() - t0:.0f} s")
+        frame_id = frame_id_for(condition, seed, i)
+        if cap.is_done(frame_id):
+            skipped += 1
+            continue
+        if max_new is not None and cap.requested - before[0] >= max_new:
+            complete = False
+            break
+        cap.capture(frame_id, approach_id, samples[i])
+
+    return {
+        "requested": cap.requested - before[0],
+        "saved": cap.saved - before[1],
+        "rejected": len(cap.rejected) - before[2],
+        "skipped": skipped,
+        "complete": complete,
+    }
