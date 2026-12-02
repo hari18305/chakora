@@ -171,3 +171,22 @@ def test_a_view_from_under_the_runway_never_yields_a_pose_below_it():
         return
     assert result.camera.position[2] > 0.0
     assert any(not c.plausible for c in result.candidates)
+
+
+@pytest.mark.parametrize("dist_m", [500.0, 2000.0, 6000.0])
+def test_a_slightly_twisted_runway_still_solves_exactly(dist_m):
+    # Real corners carry the scenery's ground heights and are not quite coplanar (VOTV: +-3.7 cm
+    # off the best-fit plane, with the far end 1.3 m lower). Plain IPPE returns no solution for
+    # those; the solver must still recover the pose exactly from exact pixels.
+    twisted = CORNERS + np.array([[0, 0, -0.04], [0, 0, 0.04], [0, 0, -1.3], [0, 0, -1.2]])
+    pos, R = on_glide_path(dist_m, lateral_m=12.0), body_to_enu(2.0, -3.0, 1.0)
+    R_cam_world = (R @ R_BODY_CAM_ZERO).T
+    px, _ = cv2.projectPoints(twisted.reshape(-1, 1, 3), cv2.Rodrigues(R_cam_world)[0], -R_cam_world @ pos, K, None)
+
+    n, *_ = cv2.solvePnPGeneric(twisted.reshape(-1, 1, 3), px, K, None, flags=cv2.SOLVEPNP_IPPE)
+    assert n == 0  # the OpenCV behaviour this guards against
+
+    est = solve_runway_pose(px.reshape(4, 2), twisted, K, R_BODY_CAM_ZERO).estimate
+    np.testing.assert_allclose(est.pos_enu, pos, atol=1e-3 * dist_m / 1000)
+    assert rotation_error(est.R_enu_body, R) < 1e-6
+    assert est.reproj_rms_px < 1e-4  # Levenberg-Marquardt stopping tolerance

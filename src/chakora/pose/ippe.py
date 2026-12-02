@@ -69,12 +69,22 @@ def _is_plausible(position: np.ndarray, corners_world: np.ndarray) -> bool:
     return bool(rel @ normal > 0.0 and rel @ axis < length)
 
 
+def project_to_plane(points: np.ndarray) -> np.ndarray:
+    """Points moved onto their least-squares plane (along its normal). Exactly planar input is
+    returned unchanged up to rounding."""
+    centroid = points.mean(axis=0)
+    normal = np.linalg.svd(points - centroid)[2][2]
+    return points - np.outer((points - centroid) @ normal, normal)
+
+
 def solve_camera_poses(
     corners_px: np.ndarray, corners_world: np.ndarray, K: np.ndarray, refine: bool = True
 ) -> tuple[CameraPose, ...]:
     """All IPPE candidates for the camera pose, plausible ones first, then by reprojection error.
 
-    With refine=True each candidate is polished to the least-squares pose.
+    With refine=True each candidate is polished to the least-squares pose against the true
+    corners. With refine=False the candidates are IPPE's, for the corners flattened onto their
+    best-fit plane.
     """
     corners_px = np.asarray(corners_px, dtype=np.float64)
     corners_world = np.asarray(corners_world, dtype=np.float64)
@@ -86,9 +96,14 @@ def solve_camera_poses(
     if not np.isfinite(corners_px).all():
         raise PoseError("corners_px contains non-finite values")
 
+    # IPPE needs exactly coplanar points; OpenCV returns no solution at all otherwise. Real
+    # runway corners are not: with the ground heights the scenery reports, the VOTV corners
+    # sit +-3.7 cm off their best-fit plane. IPPE therefore runs on the corners projected onto
+    # that plane, and the refinement below fits the true 3D corners.
+    planar = project_to_plane(corners_world)
     try:
         n, rvecs, tvecs, _ = cv2.solvePnPGeneric(
-            corners_world.reshape(-1, 1, 3), corners_px.reshape(-1, 1, 2), K, None, flags=cv2.SOLVEPNP_IPPE
+            planar.reshape(-1, 1, 3), corners_px.reshape(-1, 1, 2), K, None, flags=cv2.SOLVEPNP_IPPE
         )
     except cv2.error as e:
         raise PoseError(f"solvePnP failed: {e}") from e
