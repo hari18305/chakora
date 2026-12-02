@@ -125,7 +125,7 @@ def main() -> None:
         step["n"] += 1
         if step["n"] % 10 == 0:
             for k, v in losses.items():
-                writer.add_scalar(f"train/{k}", float(v), step["n"])
+                writer.add_scalar(f"train/{k}", float(v.detach()), step["n"])
             writer.add_scalar("lr/head", lrs[1], step["n"])
             writer.add_scalar("lr/backbone", lrs[0], step["n"])
 
