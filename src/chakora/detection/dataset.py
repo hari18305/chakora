@@ -18,9 +18,7 @@ import torch
 from torch.utils.data import Dataset
 
 from chakora.detection.augment import AugmentConfig, augment
-
-IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+from chakora.detection.deploy import IMAGENET_MEAN, IMAGENET_STD, normalise  # noqa: F401 (re-exported)
 
 
 def load_labels(root: str | Path) -> dict:
@@ -29,8 +27,7 @@ def load_labels(root: str | Path) -> dict:
 
 def to_tensor(img_bgr: np.ndarray) -> torch.Tensor:
     """uint8 BGR (H, W, 3) -> normalised float RGB (3, H, W)."""
-    rgb = img_bgr[..., ::-1].astype(np.float32) / 255.0
-    return torch.from_numpy(((rgb - IMAGENET_MEAN) / IMAGENET_STD).transpose(2, 0, 1).copy())
+    return torch.from_numpy(normalise(img_bgr))
 
 
 class CornerDataset(Dataset):
