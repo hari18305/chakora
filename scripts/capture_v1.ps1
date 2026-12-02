@@ -32,7 +32,7 @@ Set-Location $repo
 $chunk = 0
 while ($true) {
     $chunk += 1
-    Write-Host "=== chunk $chunk: starting FlightGear ==="
+    Write-Host "=== chunk ${chunk}: starting FlightGear ==="
     Get-Process fgfs -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false
     Start-Sleep -Seconds 3
     $fg = Start-Process -FilePath $FgExe -ArgumentList $fgArgs -WorkingDirectory (Split-Path -Parent $FgExe) -PassThru
