@@ -148,9 +148,9 @@ distance, height), `eval/monte_carlo.py`, `scripts/run_pose_monte_carlo.py` →
 - [ ] Ambiguity analysis written up: where IPPE picks the wrong candidate and how often.
   (Fold into Phase 3b's report if not done sooner.)
 
-**Pending change (uncommitted):** IPPE now runs on corners projected onto their best-fit plane,
-because real VOTV corners sit ±3.7 cm off-plane and OpenCV returns no IPPE solution for
-non-coplanar points; refinement still fits the true 3D corners. Commit with its test.
+**Later fix (2026-12-02):** IPPE runs on corners projected onto their best-fit plane, because
+real VOTV corners sit ±3.7 cm off-plane and OpenCV returns no IPPE solution for non-coplanar
+points; refinement still fits the true 3D corners.
 
 ### Phase 1 — Data pipeline (in progress)
 
@@ -201,27 +201,25 @@ input, and a stride-4 argmax would quantise to 4 px.
 **Built:** `detection/export.py` + `scripts/export_training_set.py`, `detection/dataset.py`,
 `detection/augment.py` (affine + photometric, no flip), `detection/model.py`,
 `detection/metrics.py`, `detection/train.py` + `scripts/train_corners.py` +
-`configs/train_corners.yaml`, and (uncommitted) `detection/evaluate.py` +
-`scripts/eval_corners.py` + tests.
+`configs/train_corners.yaml`, `detection/evaluate.py` + `scripts/eval_corners.py`.
 
 **Remaining work, in order:**
 
-1. Commit the evaluation module with its tests.
-2. **First training run** on the 3,900-frame export (Colab). Record the run directory, config
+1. **First training run** on the 3,900-frame export (Colab). Record the run directory, config
    and commit in the report. Expect it to underfit far frames; that is the baseline.
-3. **Evaluate on test** with `scripts/eval_corners.py` → `results/phase2.md`: corner error by
+2. **Evaluate on test** with `scripts/eval_corners.py` → `results/phase2.md`: corner error by
    distance band (per 1 km to 8 km) and condition; detection rate; the pose and guidance error the
    predicted corners produce through IPPE, set against the Monte Carlo for the measured noise.
-4. **Per-corner uncertainty:** calibrate heatmap spread/peak against measured error on **val**,
+3. **Per-corner uncertainty:** calibrate heatmap spread/peak against measured error on **val**,
    write it to `CornerDetection.sigma_px`, and check calibration on test.
-5. **No-runway handling:** threshold on heatmap peak chosen on val; report false detections on
+4. **No-runway handling:** threshold on heatmap peak chosen on val; report false detections on
    test.
-6. **Sub-pixel edge refinement:** around each predicted corner, fit the runway edge and threshold
+5. **Sub-pixel edge refinement:** around each predicted corner, fit the runway edge and threshold
    lines (gradients in a local window), intersect them, keep only good fits. Report the gain by
    distance; expect it mainly beyond 3 km.
-7. Retrain on the full v1 once capture finishes. If far-range detection drops early: higher input
+6. Retrain on the full v1 once capture finishes. If far-range detection drops early: higher input
    resolution, or a second pass on a crop around the predicted runway (later, the filter prior).
-8. Cross-renderer result on LARD, even if poor.
+7. Cross-renderer result on LARD, even if poor.
 
 **Exit criteria (test split; adjust targets after the first run, and say so)**
 - [ ] Detection rate ≥ 95% within 4 km in day, per 1 km bin to 8 km, per condition.
@@ -353,7 +351,7 @@ behind. Re-baselined from 2026-12-02:
 
 | Weeks from 2026-12-02 | Geometry / fusion track | Perception track | Output |
 |---|---|---|---|
-| 1 | Commit IPPE planarity fix; IMU sim | First training run, evaluation, `phase2.md` | First detection table |
+| 1 | IMU sim | First training run, evaluation, `phase2.md` | First detection table |
 | 2 | ESKF propagation on truth | Continue v1 capture; flown approaches; uncertainty, refinement | Detector v1 |
 | 3 | 3b integration, gating | Retrain on more data; no-runway frames | End-to-end table |
 | 4 | Basic HUD, README, clip | Fixes from error analysis | **Milestone** |
