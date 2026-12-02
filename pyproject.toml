@@ -21,6 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+# Phase 2 model training, export and benchmarking. Not needed by CI or the geometry code.
+train = ["torch", "torchvision", "tensorboard", "onnx", "onnxruntime"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/chakora"]
