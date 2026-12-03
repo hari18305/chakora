@@ -190,7 +190,7 @@ def write_report(out: Path, prefix: str, summary: dict) -> None:
         "- The test split shares the runway, renderer and weather presets with training; it measures new "
         "poses, not new places.",
         "- Labels agree with the image edges to about 0.7 px RMS overall and 1.4 px under 1 km "
-        "(`results/phase1.md`); errors near those values are limited by the labels.",
+        "(`results/phase1.md`), so the RMS errors below include some label error.",
         "",
         "## Models on the test split",
         "",

@@ -92,20 +92,20 @@ Colab (`data/colab/COLAB_STEPS.md`, `train_corners_colab.ipynb`) or a rented GPU
 
 ---
 
-## 3. Status at a glance (2026-12-02)
+## 3. Status at a glance (2026-12-03)
 
 | Phase | What | State |
 |---|---|---|
 | 0 | Geometry core, FlightGear spike | Done (2026-11-11) |
 | 3a | Pose from synthetic corners | Done (2026-11-11), plus attitude-aided pose |
 | 1 | Data pipeline | In progress: 3,900 of 26,000 placed frames; no flown approaches yet |
-| 2 | Runway corner detector | In progress: model, training loop and evaluation written; first trained model pending |
+| 2 | Runway corner detector | In progress: first models trained and evaluated (pretrained 0.86 px median, scratch 1.70 px); uncertainty and refinement not done |
 | 3b | Detector + pose integration → **milestone** | Not started |
 | 4 | Night / low-visibility (lights) | Not started |
 | 5 | Visual-inertial fusion and integrity | Not started |
 | 6 | Pilot HUD | Not started |
 | 7 | Closed-loop landing | Not started (approach controller exists for flown capture) |
-| 8 | Real-time pipeline (ONNX, TensorRT, CUDA) | Not started |
+| 8 | Real-time pipeline (ONNX, TensorRT, CUDA) | First pass: ONNX, INT8 and CPU latency (280 ms); no GPU or TensorRT |
 | 9 | Packaging and write-up | Not started |
 
 Update this table and the checkboxes below whenever a phase moves. Keep the README's Status
